@@ -12,11 +12,13 @@ void main() async {
   // Initialize settings
   final settingsService = await SettingsService.init();
 
-  // Initialize background service configurations asynchronously
-  // so it doesn't block the first frame rendering (splash screen hang)
-  initializeService().catchError((e) {
+  // Must await so the background service is fully configured
+  // before the user can tap the Start button.
+  try {
+    await initializeService();
+  } catch (e) {
     debugPrint("Failed to initialize background service: $e");
-  });
+  }
 
   runApp(MainApp(settingsService: settingsService));
 }

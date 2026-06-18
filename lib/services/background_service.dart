@@ -219,6 +219,7 @@ bool onIosBackground(ServiceInstance service) {
 @pragma('vm:entry-point')
 void onStart(ServiceInstance service) async {
   WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
 
   // Setup port for notification action communication
   final ReceivePort receivePort = ReceivePort();
@@ -247,6 +248,12 @@ void onStart(ServiceInstance service) async {
     onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
   );
 
+  // Promote to foreground immediately — critical for release builds.
+  // Without this the OS silently kills the service on Android 8+.
+  if (service is AndroidServiceInstance) {
+    service.setAsForegroundService();
+  }
+
   // Load preferences
   final prefs = await SharedPreferences.getInstance();
   final settings = SettingsService(prefs);
@@ -257,8 +264,17 @@ void onStart(ServiceInstance service) async {
 
   String currentMode = 'work'; // 'work' or 'rest'
   int secondsRemaining = workDurationSeconds;
-  bool isPaused = false;
+  bool isPaused = true;
   Timer? timer;
+
+  // Check if the UI requested a start before this isolate was ready.
+  // This eliminates the race condition where invoke('start') arrives
+  // before listeners are wired up and gets silently dropped.
+  final bool pendingStart = prefs.getBool('pending_start') ?? false;
+  if (pendingStart) {
+    await prefs.setBool('pending_start', false);
+    isPaused = false;
+  }
 
   void sendStatus() {
     service.invoke('update', {
@@ -272,8 +288,6 @@ void onStart(ServiceInstance service) async {
 
   void updateNotification() async {
     if (service is AndroidServiceInstance) {
-      if (!await service.isForegroundService()) return;
-
       final int mins = secondsRemaining ~/ 60;
       final int secs = secondsRemaining % 60;
       final String timeStr = '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
@@ -323,6 +337,7 @@ void onStart(ServiceInstance service) async {
       );
     }
   }
+
 
   void triggerAlertNotification(String title, String body) async {
     final AndroidNotificationDetails androidPlatformChannelSpecifics = AndroidNotificationDetails(
@@ -437,8 +452,12 @@ void onStart(ServiceInstance service) async {
     sendStatus();
   });
 
-  // Start initial timer
-  startTimer();
+  // If pending_start was set, kick off the timer immediately.
+  if (!isPaused) {
+    startTimer();
+  }
+
+  // Send initial status so the UI reflects the current state.
   updateNotification();
   sendStatus();
 }

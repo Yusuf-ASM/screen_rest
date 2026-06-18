@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:screen_rest/l10n/app_localizations.dart';
 import '../services/settings_service.dart';
 import 'settings_screen.dart';
@@ -30,6 +31,7 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
   int _secondsRemaining = 20 * 60;
   bool _isPaused = true;
   bool _isServiceRunning = false;
+  bool _isStopping = false;
 
   int _workDurationSeconds = 20 * 60;
   int _restDurationSeconds = 20;
@@ -97,6 +99,15 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
     // Fallback timer to check if service stopped unexpectedly
     _localUIUpdateTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
       final running = await service.isRunning();
+      if (_isStopping) {
+        if (!running && mounted) {
+          setState(() {
+            _isStopping = false;
+            _isServiceRunning = false;
+          });
+        }
+        return;
+      }
       if (running != _isServiceRunning && mounted) {
         setState(() {
           _isServiceRunning = running;
@@ -123,12 +134,22 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
     final running = await service.isRunning();
 
     if (!running) {
-      // Start the service for the first time
+      // Set a flag so the background isolate auto-starts counting
+      // even if invoke('start') arrives before listeners are ready.
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('pending_start', true);
+
       setState(() {
+        _isStopping = false;
         _isServiceRunning = true;
         _isPaused = false;
       });
       await service.startService();
+
+      // Also send 'start' as a belt-and-suspenders approach — if the
+      // isolate is ready quickly, this ensures an immediate response.
+      await Future.delayed(const Duration(milliseconds: 800));
+      service.invoke('start');
     } else {
       if (_isPaused) {
         service.invoke('start');
@@ -154,6 +175,7 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
     final service = FlutterBackgroundService();
     service.invoke('stop');
     setState(() {
+      _isStopping = true;
       _isServiceRunning = false;
       _isPaused = true;
       _mode = 'work';
