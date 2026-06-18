@@ -1,0 +1,40 @@
+{
+  "appTitle": "Screen Rest",
+  "@appTitle": {
+    "description": "The title of the application"
+  },
+  "settings": "Settings",
+  "durations": "Durations",
+  "workDuration": "Work Duration",
+  "restDuration": "Rest Break Duration",
+  "appearance": "Appearance",
+  "systemDefault": "System Default",
+  "lightTheme": "Light Theme",
+  "darkTheme": "Dark Theme",
+  "materialYou": "Material You (Dynamic Colors)",
+  "materialYouSubtitle": "Use system colors when supported",
+  "colorPresets": "Theme Color Presets",
+  "version": "Screen Rest v0.1.0",
+  "focusSession": "Focus Session",
+  "eyeRestBreak": "Eye Rest Break",
+  "untilNextBreak": "until next break",
+  "lookAway20Feet": "look away 20 feet (6 meters)",
+  "relaxInstructions": "Focus on something at least 20 feet (6 meters) away to relax your eye muscles.",
+  "language": "Language",
+  "minutesCount": "{count} min",
+  "@minutesCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  },
+  "secondsCount": "{count} sec",
+  "@secondsCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "appTitle": "Screen Rest",
+  "settings": "الإعدادات",
+  "durations": "الفترات",
+  "workDuration": "مدة العمل",
+  "restDuration": "مدة الاستراحة",
+  "appearance": "المظهر",
+  "systemDefault": "تلقائي النظام",
+  "lightTheme": "المظهر الفاتح",
+  "darkTheme": "المظهر الداكن",
+  "materialYou": "ألوان ديناميكية (Material You)",
+  "materialYouSubtitle": "استخدم ألوان النظام عندما تكون مدعومة",
+  "colorPresets": "ألوان السمة الجاهزة",
+  "version": "Screen Rest إصدار 0.1.0",
+  "focusSession": "جلسة التركيز",
+  "eyeRestBreak": "استراحة العين",
+  "untilNextBreak": "حتى الاستراحة التالية",
+  "lookAway20Feet": "انظر على بعد 20 قدمًا (6 أمتار)",
+  "relaxInstructions": "ركز على شيء يبعد 20 قدمًا (6 أمتار) على الأقل لترييح عضلات العين.",
+  "language": "اللغة",
+  "minutesCount": "{count} دقيقة",
+  "@minutesCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  },
+  "secondsCount": "{count} ثانية",
+  "@secondsCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  }
+}

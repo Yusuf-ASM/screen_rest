@@ -1,0 +1,37 @@
+{
+  "appTitle": "Screen Rest",
+  "settings": "Paramètres",
+  "durations": "Durées",
+  "workDuration": "Durée du travail",
+  "restDuration": "Durée de la pause",
+  "appearance": "Apparence",
+  "systemDefault": "Option par défaut",
+  "lightTheme": "Thème clair",
+  "darkTheme": "Thème sombre",
+  "materialYou": "Material You (Couleurs dynamiques)",
+  "materialYouSubtitle": "Utiliser les couleurs du système si possible",
+  "colorPresets": "Couleurs prédéfinies",
+  "version": "Screen Rest v0.1.0",
+  "focusSession": "Session de concentration",
+  "eyeRestBreak": "Pause oculaire",
+  "untilNextBreak": "jusqu'à la prochaine pause",
+  "lookAway20Feet": "regardez à 20 pieds (6 mètres)",
+  "relaxInstructions": "Concentrez-vous sur un objet situé à au moins 20 pieds (6 mètres) pour détendre vos muscles oculaires.",
+  "language": "Langue",
+  "minutesCount": "{count} min",
+  "@minutesCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  },
+  "secondsCount": "{count} s",
+  "@secondsCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  }
+}

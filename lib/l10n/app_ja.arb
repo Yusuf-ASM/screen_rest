@@ -1,0 +1,37 @@
+{
+  "appTitle": "Screen Rest",
+  "settings": "設定",
+  "durations": "時間設定",
+  "workDuration": "作業時間",
+  "restDuration": "休憩時間",
+  "appearance": "外観",
+  "systemDefault": "システムデフォルト",
+  "lightTheme": "ライトテーマ",
+  "darkTheme": "ダークテーマ",
+  "materialYou": "Material You (ダイナミックカラー)",
+  "materialYouSubtitle": "サポートされている場合にシステムカラーを使用",
+  "colorPresets": "カラープリセット",
+  "version": "Screen Rest v0.1.0",
+  "focusSession": "集中セッション",
+  "eyeRestBreak": "目を休める休憩",
+  "untilNextBreak": "次の休憩まで",
+  "lookAway20Feet": "20フィート（約6メートル）先を見る",
+  "relaxInstructions": "目の筋肉をリラックスさせるために、少なくとも20フィート（約6m）離れた場所に焦点を合わせてください。",
+  "language": "言語",
+  "minutesCount": "{count} 分",
+  "@minutesCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  },
+  "secondsCount": "{count} 秒",
+  "@secondsCount": {
+    "placeholders": {
+      "count": {
+        "type": "num"
+      }
+    }
+  }
+}
