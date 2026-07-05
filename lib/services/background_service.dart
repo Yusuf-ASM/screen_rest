@@ -188,6 +188,10 @@ Future<void> initializeService() async {
     androidConfiguration: AndroidConfiguration(
       onStart: onStart,
       autoStart: false,
+      // Stop the plugin's BootReceiver from launching the service on every
+      // device reboot. This defaults to true, which is why the app was
+      // starting itself in the background after a restart.
+      autoStartOnBoot: false,
       isForegroundMode: true,
       notificationChannelId: fgsChannelId,
       initialNotificationTitle: _t(langCode, 'initial_title'),
@@ -250,8 +254,10 @@ void onStart(ServiceInstance service) async {
 
   // Promote to foreground immediately — critical for release builds.
   // Without this the OS silently kills the service on Android 8+.
+  // Awaited so the service is genuinely foreground before the first
+  // notification/status is emitted at the end of onStart.
   if (service is AndroidServiceInstance) {
-    service.setAsForegroundService();
+    await service.setAsForegroundService();
   }
 
   // Load preferences
@@ -267,16 +273,62 @@ void onStart(ServiceInstance service) async {
   bool isPaused = true;
   Timer? timer;
 
+  // Absolute epoch-ms at which the current phase ends. While the timer is
+  // running this is the source of truth for the countdown; secondsRemaining is
+  // derived from it on every tick. Using wall-clock time keeps the countdown
+  // accurate even when Timer.periodic ticks are dropped (doze / isolate
+  // throttling). Only meaningful while !isPaused.
+  int phaseEndMs = 0;
+  int nowMs() => DateTime.now().millisecondsSinceEpoch;
+
   // Check if the UI requested a start before this isolate was ready.
   // This eliminates the race condition where invoke('start') arrives
   // before listeners are wired up and gets silently dropped.
   final bool pendingStart = prefs.getBool('pending_start') ?? false;
+  final bool resumeSession = prefs.getBool('resume_session') ?? false;
   if (pendingStart) {
     await prefs.setBool('pending_start', false);
-    isPaused = false;
+    if (resumeSession) {
+      // Recovery restart after an unexpected OS kill (e.g. the Android 15
+      // dataSync 6h foreground-service timeout). Resume the saved progress
+      // instead of starting a fresh work session.
+      await prefs.setBool('resume_session', false);
+      currentMode = prefs.getString('saved_mode') ?? 'work';
+      isPaused = prefs.getBool('saved_is_paused') ?? false;
+      if (isPaused) {
+        secondsRemaining = prefs.getInt('saved_seconds') ?? workDurationSeconds;
+      } else {
+        // Restore the absolute end time so the resumed countdown reflects the
+        // real time that elapsed while the service was dead. The first tick()
+        // reconciles any phase boundaries crossed in the meantime.
+        phaseEndMs = prefs.getInt('saved_phase_end_ms') ??
+            (nowMs() + workDurationSeconds * 1000);
+        secondsRemaining = ((phaseEndMs - nowMs()) / 1000).ceil();
+        if (secondsRemaining < 0) secondsRemaining = 0;
+      }
+    } else {
+      isPaused = false;
+    }
+  }
+
+  // Persist progress so the UI can detect an unexpected OS kill and resume.
+  // 'is_running' stays true until an intentional stop clears it; an OS kill
+  // never runs the stop handler, so a lingering true flag signals a crash.
+  void persistSession() {
+    prefs.setBool('is_running', true);
+    prefs.setBool('saved_is_paused', isPaused);
+    prefs.setString('saved_mode', currentMode);
+    if (isPaused) {
+      prefs.setInt('saved_seconds', secondsRemaining);
+    } else {
+      // While running, the absolute end time is what must survive a kill —
+      // the frozen seconds would be stale by resume time.
+      prefs.setInt('saved_phase_end_ms', phaseEndMs);
+    }
   }
 
   void sendStatus() {
+    persistSession();
     service.invoke('update', {
       'mode': currentMode,
       'secondsRemaining': secondsRemaining,
@@ -364,26 +416,41 @@ void onStart(ServiceInstance service) async {
   void tick() {
     if (isPaused) return;
 
-    if (secondsRemaining > 0) {
-      secondsRemaining--;
-    } else {
-      // Timer finished! Transition state
+    final int now = nowMs();
+    bool transitioned = false;
+    // Advance through every phase boundary that has already passed in real
+    // time. The loop handles long gaps (e.g. doze) crossing multiple phases
+    // and lands on the correct current phase.
+    while (now >= phaseEndMs) {
       if (currentMode == 'work') {
         currentMode = 'rest';
-        secondsRemaining = restDurationSeconds;
+        phaseEndMs += restDurationSeconds * 1000;
+      } else {
+        currentMode = 'work';
+        phaseEndMs += workDurationSeconds * 1000;
+      }
+      transitioned = true;
+    }
+
+    secondsRemaining = ((phaseEndMs - now) / 1000).ceil();
+    if (secondsRemaining < 0) secondsRemaining = 0;
+
+    if (transitioned) {
+      // Fire a single alert for the phase actually entered — no spam even if
+      // several boundaries elapsed while the device was asleep.
+      if (currentMode == 'rest') {
         triggerAlertNotification(
           _t(languageCode, 'time_to_rest_title'),
           _t(languageCode, 'time_to_rest_body'),
         );
       } else {
-        currentMode = 'work';
-        secondsRemaining = workDurationSeconds;
         triggerAlertNotification(
           _t(languageCode, 'break_over_title'),
           _t(languageCode, 'break_over_body'),
         );
       }
     }
+
     updateNotification();
     sendStatus();
   }
@@ -396,12 +463,18 @@ void onStart(ServiceInstance service) async {
   // Handle incoming control actions from UI
   service.on('start').listen((event) {
     isPaused = false;
+    // Anchor the end time to now + remaining so the countdown is measured
+    // against the wall clock rather than tick count.
+    phaseEndMs = nowMs() + secondsRemaining * 1000;
     startTimer();
     updateNotification();
     sendStatus();
   });
 
   service.on('pause').listen((event) {
+    // Freeze the displayed remaining from the live anchor before pausing.
+    secondsRemaining = ((phaseEndMs - nowMs()) / 1000).ceil();
+    if (secondsRemaining < 0) secondsRemaining = 0;
     isPaused = true;
     updateNotification();
     sendStatus();
@@ -432,6 +505,9 @@ void onStart(ServiceInstance service) async {
     } else {
       secondsRemaining = restDurationSeconds;
     }
+    if (!isPaused) {
+      phaseEndMs = nowMs() + secondsRemaining * 1000;
+    }
     updateNotification();
     sendStatus();
   });
@@ -443,8 +519,11 @@ void onStart(ServiceInstance service) async {
     sendStatus();
   });
 
-  service.on('stop').listen((event) {
+  service.on('stop').listen((event) async {
     timer?.cancel();
+    // Clear the sentinel before stopping so the UI treats this as an
+    // intentional stop and does not auto-restart the service.
+    await prefs.setBool('is_running', false);
     service.stopSelf();
   });
 
@@ -454,6 +533,11 @@ void onStart(ServiceInstance service) async {
 
   // If pending_start was set, kick off the timer immediately.
   if (!isPaused) {
+    // Anchor the end time for a fresh start; a resumed session already
+    // restored phaseEndMs from the saved timestamp above.
+    if (phaseEndMs == 0) {
+      phaseEndMs = nowMs() + secondsRemaining * 1000;
+    }
     startTimer();
   }
 

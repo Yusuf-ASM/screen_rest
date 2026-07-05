@@ -32,6 +32,7 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
   bool _isPaused = true;
   bool _isServiceRunning = false;
   bool _isStopping = false;
+  bool _isStarting = false;
 
   int _workDurationSeconds = 20 * 60;
   int _restDurationSeconds = 20;
@@ -108,6 +109,28 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
         }
         return;
       }
+
+      // We believed the service was running but it is gone. If the isolate
+      // never cleared its 'is_running' sentinel, this was an unexpected OS
+      // kill (e.g. the Android 15 dataSync 6h foreground-service timeout)
+      // rather than an intentional stop — restart and resume saved progress.
+      if (!running && _isServiceRunning && !_isStarting) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        final killedUnexpectedly = prefs.getBool('is_running') ?? false;
+        if (killedUnexpectedly) {
+          _isStarting = true;
+          await prefs.setBool('pending_start', true);
+          await prefs.setBool('resume_session', true);
+          try {
+            await service.startService();
+          } finally {
+            _isStarting = false;
+          }
+          return;
+        }
+      }
+
       if (running != _isServiceRunning && mounted) {
         setState(() {
           _isServiceRunning = running;
@@ -134,8 +157,14 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
     final running = await service.isRunning();
 
     if (!running) {
-      // Set a flag so the background isolate auto-starts counting
-      // even if invoke('start') arrives before listeners are ready.
+      // Guard against double taps while the service is spinning up.
+      if (_isStarting) return;
+      _isStarting = true;
+
+      // Set a flag so the background isolate auto-starts counting as soon
+      // as it is ready. This is the single source of truth for the initial
+      // start — no separate invoke('start') is needed (and sending one after
+      // a delay would race with a pause tapped during the spin-up window).
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('pending_start', true);
 
@@ -144,12 +173,12 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
         _isServiceRunning = true;
         _isPaused = false;
       });
-      await service.startService();
 
-      // Also send 'start' as a belt-and-suspenders approach — if the
-      // isolate is ready quickly, this ensures an immediate response.
-      await Future.delayed(const Duration(milliseconds: 800));
-      service.invoke('start');
+      try {
+        await service.startService();
+      } finally {
+        _isStarting = false;
+      }
     } else {
       if (_isPaused) {
         service.invoke('start');

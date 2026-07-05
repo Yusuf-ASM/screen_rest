@@ -53,6 +53,10 @@ android {
             } else {
                 signingConfig = signingConfigs.getByName("debug")
             }
+            // Enable R8 so the keep rules in proguard-rules.pro and the
+            // resource-keep rules in res/raw/keep.xml actually take effect.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
