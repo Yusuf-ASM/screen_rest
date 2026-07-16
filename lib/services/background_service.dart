@@ -421,13 +421,19 @@ void onStart(ServiceInstance service) async {
     // Advance through every phase boundary that has already passed in real
     // time. The loop handles long gaps (e.g. doze) crossing multiple phases
     // and lands on the correct current phase.
+    //
+    // IMPORTANT: We anchor the new phaseEndMs to `now` rather than adding to
+    // the old phaseEndMs. Adding to the old value would cause any accumulated
+    // Timer.periodic drift (ticks firing slightly late) to shorten the next
+    // phase — e.g. a 20-minute work period with ~5ms/tick drift would steal
+    // ~6 seconds from the subsequent rest period.
     while (now >= phaseEndMs) {
       if (currentMode == 'work') {
         currentMode = 'rest';
-        phaseEndMs += restDurationSeconds * 1000;
+        phaseEndMs = now + restDurationSeconds * 1000;
       } else {
         currentMode = 'work';
-        phaseEndMs += workDurationSeconds * 1000;
+        phaseEndMs = now + workDurationSeconds * 1000;
       }
       transitioned = true;
     }
