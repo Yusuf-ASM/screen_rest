@@ -40,6 +40,11 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
   StreamSubscription? _serviceSubscription;
   Timer? _localUIUpdateTimer;
 
+  // Backoff for the crash-recovery restart below, so a start that keeps failing
+  // is not retried on every single watchdog tick.
+  static const Duration _restartBackoff = Duration(seconds: 30);
+  DateTime? _lastRestartAttempt;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +78,7 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
   Future<void> _checkServiceStatus() async {
     final service = FlutterBackgroundService();
     final running = await service.isRunning();
+    if (!mounted) return;
     setState(() {
       _isServiceRunning = running;
     });
@@ -86,6 +92,10 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
     final service = FlutterBackgroundService();
     _serviceSubscription = service.on('update').listen((event) {
       if (event != null && mounted) {
+        // The service is alive and reporting, so any earlier restart attempt
+        // succeeded — let the next genuine kill recover without waiting out
+        // the backoff.
+        _lastRestartAttempt = null;
         setState(() {
           _isServiceRunning = true;
           _mode = event['mode'] ?? 'work';
@@ -114,20 +124,52 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
       // never cleared its 'is_running' sentinel, this was an unexpected OS
       // kill (e.g. the Android 15 dataSync 6h foreground-service timeout)
       // rather than an intentional stop — restart and resume saved progress.
+      //
+      // The guard is claimed synchronously, before any await: this callback
+      // fires every 2s, and awaiting first would let a second tick slip past
+      // the check and launch a duplicate service.
       if (!running && _isServiceRunning && !_isStarting) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.reload();
-        final killedUnexpectedly = prefs.getBool('is_running') ?? false;
-        if (killedUnexpectedly) {
-          _isStarting = true;
-          await prefs.setBool('pending_start', true);
-          await prefs.setBool('resume_session', true);
-          try {
-            await service.startService();
-          } finally {
-            _isStarting = false;
+        final lastAttempt = _lastRestartAttempt;
+        if (lastAttempt != null &&
+            DateTime.now().difference(lastAttempt) < _restartBackoff) {
+          return;
+        }
+
+        _isStarting = true;
+        _lastRestartAttempt = DateTime.now();
+        SharedPreferences? prefs;
+        try {
+          prefs = await SharedPreferences.getInstance();
+          await prefs.reload();
+          final killedUnexpectedly = prefs.getBool('is_running') ?? false;
+          if (!killedUnexpectedly) {
+            _lastRestartAttempt = null;
+          } else {
+            await prefs.setBool('pending_start', true);
+            await prefs.setBool('resume_session', true);
+            // startService reports failure by returning false, not by throwing.
+            final restarted = await service.startService();
+            if (!restarted) {
+              throw StateError('startService() returned false');
+            }
+            return;
+          }
+        } catch (error) {
+          // Leave no half-armed state behind: the flags would otherwise make
+          // the next successful start resume a session the user can no longer
+          // see. A failure reading preferences lands here too.
+          debugPrint('Failed to restart background service: $error');
+          await prefs?.setBool('pending_start', false);
+          await prefs?.setBool('resume_session', false);
+          if (mounted) {
+            setState(() {
+              _isServiceRunning = false;
+              _isPaused = true;
+            });
           }
           return;
+        } finally {
+          _isStarting = false;
         }
       }
 
@@ -161,21 +203,40 @@ class _TimerScreenState extends State<TimerScreen> with SingleTickerProviderStat
       if (_isStarting) return;
       _isStarting = true;
 
-      // Set a flag so the background isolate auto-starts counting as soon
-      // as it is ready. This is the single source of truth for the initial
-      // start — no separate invoke('start') is needed (and sending one after
-      // a delay would race with a pause tapped during the spin-up window).
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('pending_start', true);
-
-      setState(() {
-        _isStopping = false;
-        _isServiceRunning = true;
-        _isPaused = false;
-      });
-
+      // Everything after the guard runs inside the try so that a failure
+      // anywhere — including the preference reads — still releases _isStarting;
+      // leaking it would wedge the start button for the rest of the session.
+      SharedPreferences? prefs;
       try {
-        await service.startService();
+        // Set a flag so the background isolate auto-starts counting as soon
+        // as it is ready. This is the single source of truth for the initial
+        // start — no separate invoke('start') is needed (and sending one after
+        // a delay would race with a pause tapped during the spin-up window).
+        prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending_start', true);
+
+        if (mounted) {
+          setState(() {
+            _isStopping = false;
+            _isServiceRunning = true;
+            _isPaused = false;
+          });
+        }
+
+        // startService reports failure by returning false, not by throwing.
+        final started = await service.startService();
+        if (!started) {
+          throw StateError('startService() returned false');
+        }
+      } catch (error) {
+        debugPrint('Failed to start background service: $error');
+        await prefs?.setBool('pending_start', false);
+        if (mounted) {
+          setState(() {
+            _isServiceRunning = false;
+            _isPaused = true;
+          });
+        }
       } finally {
         _isStarting = false;
       }

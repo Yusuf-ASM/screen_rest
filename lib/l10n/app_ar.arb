@@ -1,6 +1,7 @@
 {
   "appTitle": "Screen Rest",
   "settings": "الإعدادات",
+  "privacyPolicy": "سياسة الخصوصية",
   "durations": "الفترات",
   "workDuration": "مدة العمل",
   "restDuration": "مدة الاستراحة",
@@ -11,7 +12,6 @@
   "materialYou": "ألوان ديناميكية (Material You)",
   "materialYouSubtitle": "استخدم ألوان النظام عندما تكون مدعومة",
   "colorPresets": "ألوان السمة الجاهزة",
-  "version": "Screen Rest إصدار 0.1.0",
   "focusSession": "جلسة التركيز",
   "eyeRestBreak": "استراحة العين",
   "untilNextBreak": "حتى الاستراحة التالية",

@@ -7,6 +7,7 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'settings_service.dart';
+import 'timer_phase.dart';
 
 const String fgsChannelId = 'screen_rest_foreground';
 const String alertChannelId = 'screen_rest_alerts';
@@ -130,13 +131,13 @@ String _t(String langCode, String key, [String? arg]) {
   return template;
 }
 
-Future<void> initializeService() async {
-  final service = FlutterBackgroundService();
-  final prefs = await SharedPreferences.getInstance();
-  final settings = SettingsService(prefs);
-  final langCode = _resolveLanguageCode(settings.languageCode);
-
-  // 1. Initialize notification channels for Android
+/// Creates (or renames) both notification channels in [langCode].
+///
+/// Android keeps a channel's identity by id and lets the name and description be
+/// updated on a repeat call, so this doubles as the language-change refresh —
+/// without it the channel titles in system settings stay stuck in whichever
+/// language was active at first launch.
+Future<void> _createNotificationChannels(String langCode) async {
   final AndroidNotificationChannel fgsChannel = AndroidNotificationChannel(
     fgsChannelId,
     _t(langCode, 'fgs_channel_name'),
@@ -156,13 +157,20 @@ Future<void> initializeService() async {
     enableVibration: true,
   );
 
-  await flutterLocalNotificationsPlugin
-      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-      ?.createNotificationChannel(fgsChannel);
+  final androidPlugin = flutterLocalNotificationsPlugin
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
 
-  await flutterLocalNotificationsPlugin
-      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-      ?.createNotificationChannel(alertChannel);
+  await androidPlugin?.createNotificationChannel(fgsChannel);
+  await androidPlugin?.createNotificationChannel(alertChannel);
+}
+
+Future<void> initializeService() async {
+  final service = FlutterBackgroundService();
+  final prefs = await SharedPreferences.getInstance();
+  final settings = SettingsService(prefs);
+  final langCode = _resolveLanguageCode(settings.languageCode);
+
+  await _createNotificationChannels(langCode);
 
   // Initialize notifications for iOS/Android
   const AndroidInitializationSettings initializationSettingsAndroid =
@@ -225,6 +233,42 @@ void onStart(ServiceInstance service) async {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
 
+  // Promote to foreground immediately — critical for release builds.
+  // Without this the OS silently kills the service on Android 8+.
+  // Awaited so the service is genuinely foreground before the first
+  // notification/status is emitted at the end of onStart.
+  if (service is AndroidServiceInstance) {
+    await service.setAsForegroundService();
+  }
+
+  // Load preferences
+  final prefs = await SharedPreferences.getInstance();
+  final settings = SettingsService(prefs);
+
+  int workDurationSeconds = clampPhaseSeconds(settings.workDurationMinutes * 60);
+  int restDurationSeconds = clampPhaseSeconds(settings.restDurationSeconds);
+  String languageCode = _resolveLanguageCode(settings.languageCode);
+
+  String currentMode = workMode;
+  int secondsRemaining = workDurationSeconds;
+  bool isPaused = true;
+  Timer? timer;
+
+  // Every intentional stop must run through here. Clearing 'is_running' is what
+  // tells the UI this was a deliberate shutdown; if a stop path skips it, the
+  // UI's crash-recovery watchdog reads the stale sentinel as an OS kill and
+  // immediately restarts the service the user just dismissed.
+  Future<void> shutdown() async {
+    timer?.cancel();
+    timer = null;
+    await flutterLocalNotificationsPlugin.cancel(id: alertNotificationId);
+    await flutterLocalNotificationsPlugin.cancel(id: notificationId);
+    await prefs.setBool('is_running', false);
+    await prefs.setBool('pending_start', false);
+    await prefs.setBool('resume_session', false);
+    service.stopSelf();
+  }
+
   // Setup port for notification action communication
   final ReceivePort receivePort = ReceivePort();
   IsolateNameServer.removePortNameMapping('background_service_port');
@@ -232,7 +276,7 @@ void onStart(ServiceInstance service) async {
 
   receivePort.listen((message) {
     if (message == 'stop') {
-      service.stopSelf();
+      shutdown();
     }
   });
 
@@ -246,32 +290,11 @@ void onStart(ServiceInstance service) async {
     settings: initializationSettings,
     onDidReceiveNotificationResponse: (NotificationResponse response) {
       if (response.actionId == 'close_app') {
-        service.stopSelf();
+        shutdown();
       }
     },
     onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
   );
-
-  // Promote to foreground immediately — critical for release builds.
-  // Without this the OS silently kills the service on Android 8+.
-  // Awaited so the service is genuinely foreground before the first
-  // notification/status is emitted at the end of onStart.
-  if (service is AndroidServiceInstance) {
-    await service.setAsForegroundService();
-  }
-
-  // Load preferences
-  final prefs = await SharedPreferences.getInstance();
-  final settings = SettingsService(prefs);
-
-  int workDurationSeconds = settings.workDurationMinutes * 60;
-  int restDurationSeconds = settings.restDurationSeconds;
-  String languageCode = _resolveLanguageCode(settings.languageCode);
-
-  String currentMode = 'work'; // 'work' or 'rest'
-  int secondsRemaining = workDurationSeconds;
-  bool isPaused = true;
-  Timer? timer;
 
   // Absolute epoch-ms at which the current phase ends. While the timer is
   // running this is the source of truth for the countdown; secondsRemaining is
@@ -293,18 +316,19 @@ void onStart(ServiceInstance service) async {
       // dataSync 6h foreground-service timeout). Resume the saved progress
       // instead of starting a fresh work session.
       await prefs.setBool('resume_session', false);
-      currentMode = prefs.getString('saved_mode') ?? 'work';
+      currentMode = prefs.getString('saved_mode') ?? workMode;
       isPaused = prefs.getBool('saved_is_paused') ?? false;
+      final int savedPhaseSeconds =
+          currentMode == restMode ? restDurationSeconds : workDurationSeconds;
       if (isPaused) {
-        secondsRemaining = prefs.getInt('saved_seconds') ?? workDurationSeconds;
+        secondsRemaining = prefs.getInt('saved_seconds') ?? savedPhaseSeconds;
       } else {
         // Restore the absolute end time so the resumed countdown reflects the
         // real time that elapsed while the service was dead. The first tick()
-        // reconciles any phase boundaries crossed in the meantime.
+        // reconciles any phase boundary crossed in the meantime.
         phaseEndMs = prefs.getInt('saved_phase_end_ms') ??
-            (nowMs() + workDurationSeconds * 1000);
-        secondsRemaining = ((phaseEndMs - nowMs()) / 1000).ceil();
-        if (secondsRemaining < 0) secondsRemaining = 0;
+            (nowMs() + savedPhaseSeconds * 1000);
+        secondsRemaining = secondsUntil(phaseEndMs, nowMs());
       }
     } else {
       isPaused = false;
@@ -314,21 +338,37 @@ void onStart(ServiceInstance service) async {
   // Persist progress so the UI can detect an unexpected OS kill and resume.
   // 'is_running' stays true until an intentional stop clears it; an OS kill
   // never runs the stop handler, so a lingering true flag signals a crash.
-  void persistSession() {
-    prefs.setBool('is_running', true);
-    prefs.setBool('saved_is_paused', isPaused);
-    prefs.setString('saved_mode', currentMode);
+  //
+  // saved_phase_end_ms is an absolute timestamp, so it stays correct without
+  // being rewritten every tick. Writing it once per second cost 3-4 disk-backed
+  // pref writes a second for the whole session; instead we persist on state
+  // changes and let a slow heartbeat cover the running case.
+  Future<void> persistSession() async {
+    await prefs.setBool('is_running', true);
+    await prefs.setBool('saved_is_paused', isPaused);
+    await prefs.setString('saved_mode', currentMode);
     if (isPaused) {
-      prefs.setInt('saved_seconds', secondsRemaining);
+      await prefs.setInt('saved_seconds', secondsRemaining);
     } else {
-      // While running, the absolute end time is what must survive a kill —
-      // the frozen seconds would be stale by resume time.
-      prefs.setInt('saved_phase_end_ms', phaseEndMs);
+      await prefs.setInt('saved_phase_end_ms', phaseEndMs);
     }
   }
 
-  void sendStatus() {
+  const Duration persistHeartbeat = Duration(seconds: 30);
+  DateTime lastPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// [force] persists immediately; otherwise the write is rate-limited to the
+  /// heartbeat interval. Every state change forces, so the only rate-limited
+  /// caller is the per-second tick.
+  void persistSessionThrottled({bool force = false}) {
+    final DateTime now = DateTime.now();
+    if (!force && now.difference(lastPersistAt) < persistHeartbeat) return;
+    lastPersistAt = now;
     persistSession();
+  }
+
+  void sendStatus({bool persist = true}) {
+    persistSessionThrottled(force: persist);
     service.invoke('update', {
       'mode': currentMode,
       'secondsRemaining': secondsRemaining,
@@ -338,7 +378,7 @@ void onStart(ServiceInstance service) async {
     });
   }
 
-  void updateNotification() async {
+  Future<void> updateNotification() async {
     if (service is AndroidServiceInstance) {
       final int mins = secondsRemaining ~/ 60;
       final int secs = secondsRemaining % 60;
@@ -347,7 +387,7 @@ void onStart(ServiceInstance service) async {
       String title = '';
       String content = '';
 
-      if (currentMode == 'work') {
+      if (currentMode == workMode) {
         title = _t(languageCode, 'time_to_focus');
         content = _t(languageCode, 'rest_break_in', timeStr);
       } else {
@@ -391,7 +431,7 @@ void onStart(ServiceInstance service) async {
   }
 
 
-  void triggerAlertNotification(String title, String body) async {
+  Future<void> triggerAlertNotification(String title, String body) async {
     final AndroidNotificationDetails androidPlatformChannelSpecifics = AndroidNotificationDetails(
       alertChannelId,
       _t(languageCode, 'alert_channel_name'),
@@ -413,52 +453,39 @@ void onStart(ServiceInstance service) async {
     );
   }
 
-  void tick() {
+  Future<void> tick() async {
     if (isPaused) return;
 
-    final int now = nowMs();
-    bool transitioned = false;
-    // Advance through every phase boundary that has already passed in real
-    // time. The loop handles long gaps (e.g. doze) crossing multiple phases
-    // and lands on the correct current phase.
-    //
-    // IMPORTANT: We anchor the new phaseEndMs to `now` rather than adding to
-    // the old phaseEndMs. Adding to the old value would cause any accumulated
-    // Timer.periodic drift (ticks firing slightly late) to shorten the next
-    // phase — e.g. a 20-minute work period with ~5ms/tick drift would steal
-    // ~6 seconds from the subsequent rest period.
-    while (now >= phaseEndMs) {
-      if (currentMode == 'work') {
-        currentMode = 'rest';
-        phaseEndMs = now + restDurationSeconds * 1000;
-      } else {
-        currentMode = 'work';
-        phaseEndMs = now + workDurationSeconds * 1000;
-      }
-      transitioned = true;
-    }
+    final PhaseState phase = advancePhase(
+      nowMs: nowMs(),
+      phaseEndMs: phaseEndMs,
+      mode: currentMode,
+      workSeconds: workDurationSeconds,
+      restSeconds: restDurationSeconds,
+    );
 
-    secondsRemaining = ((phaseEndMs - now) / 1000).ceil();
-    if (secondsRemaining < 0) secondsRemaining = 0;
+    currentMode = phase.mode;
+    phaseEndMs = phase.phaseEndMs;
+    secondsRemaining = phase.secondsRemaining;
 
-    if (transitioned) {
-      // Fire a single alert for the phase actually entered — no spam even if
-      // several boundaries elapsed while the device was asleep.
-      if (currentMode == 'rest') {
-        triggerAlertNotification(
+    if (phase.transitioned) {
+      if (currentMode == restMode) {
+        await triggerAlertNotification(
           _t(languageCode, 'time_to_rest_title'),
           _t(languageCode, 'time_to_rest_body'),
         );
       } else {
-        triggerAlertNotification(
+        await triggerAlertNotification(
           _t(languageCode, 'break_over_title'),
           _t(languageCode, 'break_over_body'),
         );
       }
     }
 
-    updateNotification();
-    sendStatus();
+    await updateNotification();
+    // A phase change is worth persisting straight away; ordinary ticks fall
+    // back to the heartbeat so the countdown does not hammer the disk.
+    sendStatus(persist: phase.transitioned);
   }
 
   void startTimer() {
@@ -467,70 +494,104 @@ void onStart(ServiceInstance service) async {
   }
 
   // Handle incoming control actions from UI
-  service.on('start').listen((event) {
-    isPaused = false;
-    // Anchor the end time to now + remaining so the countdown is measured
-    // against the wall clock rather than tick count.
-    phaseEndMs = nowMs() + secondsRemaining * 1000;
-    startTimer();
-    updateNotification();
+  service.on('start').listen((event) async {
+    // Mirrors the pause guard: a repeat start must not re-anchor a countdown
+    // that is already running, which would round away the sub-second remainder
+    // each time.
+    if (isPaused) {
+      isPaused = false;
+      // Anchor the end time to now + remaining so the countdown is measured
+      // against the wall clock rather than tick count.
+      phaseEndMs = nowMs() + secondsRemaining * 1000;
+      startTimer();
+    }
+    await updateNotification();
     sendStatus();
   });
 
-  service.on('pause').listen((event) {
-    // Freeze the displayed remaining from the live anchor before pausing.
-    secondsRemaining = ((phaseEndMs - nowMs()) / 1000).ceil();
-    if (secondsRemaining < 0) secondsRemaining = 0;
-    isPaused = true;
-    updateNotification();
+  service.on('pause').listen((event) async {
+    // Guarded so a repeat pause — or one arriving from stale UI state after a
+    // reset, when phaseEndMs is 0 — cannot collapse the countdown to zero.
+    if (!isPaused) {
+      // Freeze the displayed remaining from the live anchor before pausing.
+      secondsRemaining = secondsUntil(phaseEndMs, nowMs());
+      isPaused = true;
+      timer?.cancel();
+      timer = null;
+    }
+    await updateNotification();
     sendStatus();
   });
 
   service.on('reset').listen((event) async {
-    // Reload durations
     await prefs.reload();
-    workDurationSeconds = settings.workDurationMinutes * 60;
-    restDurationSeconds = settings.restDurationSeconds;
+    workDurationSeconds = clampPhaseSeconds(settings.workDurationMinutes * 60);
+    restDurationSeconds = clampPhaseSeconds(settings.restDurationSeconds);
 
-    currentMode = 'work';
+    timer?.cancel();
+    timer = null;
+    currentMode = workMode;
     secondsRemaining = workDurationSeconds;
+    phaseEndMs = 0;
     isPaused = true;
-    updateNotification();
+    await updateNotification();
     sendStatus();
   });
 
   service.on('update_durations').listen((event) async {
     await prefs.reload();
-    workDurationSeconds = settings.workDurationMinutes * 60;
-    restDurationSeconds = settings.restDurationSeconds;
-    
-    // If currently running, reset/adjust remaining time if needed
-    // For simplicity, reset the remaining time to new durations
-    if (currentMode == 'work') {
-      secondsRemaining = workDurationSeconds;
-    } else {
-      secondsRemaining = restDurationSeconds;
+    final int newWorkSeconds = clampPhaseSeconds(settings.workDurationMinutes * 60);
+    final int newRestSeconds = clampPhaseSeconds(settings.restDurationSeconds);
+
+    final bool workChanged = newWorkSeconds != workDurationSeconds;
+    final bool restChanged = newRestSeconds != restDurationSeconds;
+    workDurationSeconds = newWorkSeconds;
+    restDurationSeconds = newRestSeconds;
+
+    // Only the phase actually in progress is resized, and only if its own
+    // duration moved — otherwise tweaking the rest slider would discard the
+    // elapsed progress of a work session already underway.
+    final bool activePhaseChanged =
+        currentMode == workMode ? workChanged : restChanged;
+    if (activePhaseChanged) {
+      final int activeDuration =
+          currentMode == workMode ? workDurationSeconds : restDurationSeconds;
+
+      if (phaseEndMs == 0) {
+        // Never started, or reset back to the top — nothing has elapsed yet, so
+        // the phase simply takes on its new length.
+        secondsRemaining = activeDuration;
+      } else {
+        // Mid-phase: keep the elapsed time by clamping the remainder instead of
+        // restarting the countdown.
+        if (!isPaused) {
+          secondsRemaining = secondsUntil(phaseEndMs, nowMs());
+        }
+        if (secondsRemaining > activeDuration) {
+          secondsRemaining = activeDuration;
+        }
+        if (!isPaused) {
+          phaseEndMs = nowMs() + secondsRemaining * 1000;
+        }
+      }
     }
-    if (!isPaused) {
-      phaseEndMs = nowMs() + secondsRemaining * 1000;
-    }
-    updateNotification();
+
+    await updateNotification();
     sendStatus();
   });
 
   service.on('update_language').listen((event) async {
     await prefs.reload();
     languageCode = _resolveLanguageCode(settings.languageCode);
-    updateNotification();
+    // Channel names are user-visible in Android's notification settings, so
+    // they have to be re-issued or they stay in the previous language.
+    await _createNotificationChannels(languageCode);
+    await updateNotification();
     sendStatus();
   });
 
   service.on('stop').listen((event) async {
-    timer?.cancel();
-    // Clear the sentinel before stopping so the UI treats this as an
-    // intentional stop and does not auto-restart the service.
-    await prefs.setBool('is_running', false);
-    service.stopSelf();
+    await shutdown();
   });
 
   service.on('get_status').listen((event) {
@@ -548,6 +609,6 @@ void onStart(ServiceInstance service) async {
   }
 
   // Send initial status so the UI reflects the current state.
-  updateNotification();
+  await updateNotification();
   sendStatus();
 }

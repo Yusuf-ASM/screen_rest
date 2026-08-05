@@ -1,6 +1,7 @@
 {
   "appTitle": "Screen Rest",
   "settings": "Paramètres",
+  "privacyPolicy": "Politique de Confidentialité",
   "durations": "Durées",
   "workDuration": "Durée du travail",
   "restDuration": "Durée de la pause",
@@ -11,7 +12,6 @@
   "materialYou": "Material You (Couleurs dynamiques)",
   "materialYouSubtitle": "Utiliser les couleurs du système si possible",
   "colorPresets": "Couleurs prédéfinies",
-  "version": "Screen Rest v0.1.0",
   "focusSession": "Session de concentration",
   "eyeRestBreak": "Pause oculaire",
   "untilNextBreak": "jusqu'à la prochaine pause",

@@ -1,9 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- flutter_background_service's manifest requests this so its BootReceiver
+         can relaunch the service on reboot. We configure autoStartOnBoot=false,
+         so drop the permission rather than let it merge in and show up on the
+         Play listing for a feature the app deliberately does not use. -->
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED"
+        tools:node="remove" />
 
     <application
         android:label="Screen Rest"
@@ -37,10 +45,14 @@
             android:name="flutterEmbedding"
             android:value="2" />
         
+        <!-- The plugin's own manifest exports this service; only this app ever
+             starts it, so override that back to false and keep other apps from
+             binding to it. -->
         <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
             android:foregroundServiceType="dataSync"
-            android:exported="true" />
+            android:exported="false"
+            tools:replace="android:exported" />
         
         <meta-data
             android:name="flutter_local_notifications.default_icon"

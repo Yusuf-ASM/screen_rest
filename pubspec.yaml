@@ -1,7 +1,7 @@
 name: screen_rest
 description: "20-20-20 rule reminder"
 publish_to: 'none'
-version: 1.0.4+7
+version: 1.0.4+8
 
 environment:
   sdk: ^3.12.2

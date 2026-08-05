@@ -4,6 +4,7 @@
     "description": "The title of the application"
   },
   "settings": "Settings",
+  "privacyPolicy": "Privacy Policy",
   "durations": "Durations",
   "workDuration": "Work Duration",
   "restDuration": "Rest Break Duration",
@@ -14,7 +15,6 @@
   "materialYou": "Material You (Dynamic Colors)",
   "materialYouSubtitle": "Use system colors when supported",
   "colorPresets": "Theme Color Presets",
-  "version": "Screen Rest v0.1.0",
   "focusSession": "Focus Session",
   "eyeRestBreak": "Eye Rest Break",
   "untilNextBreak": "until next break",

@@ -116,6 +116,12 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get settings;
 
+  /// No description provided for @privacyPolicy.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy Policy'**
+  String get privacyPolicy;
+
   /// No description provided for @durations.
   ///
   /// In en, this message translates to:
@@ -175,12 +181,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Theme Color Presets'**
   String get colorPresets;
-
-  /// No description provided for @version.
-  ///
-  /// In en, this message translates to:
-  /// **'Screen Rest v0.1.0'**
-  String get version;
 
   /// No description provided for @focusSession.
   ///

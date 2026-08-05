@@ -15,6 +15,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get settings => 'الإعدادات';
 
   @override
+  String get privacyPolicy => 'سياسة الخصوصية';
+
+  @override
   String get durations => 'الفترات';
 
   @override
@@ -43,9 +46,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get colorPresets => 'ألوان السمة الجاهزة';
-
-  @override
-  String get version => 'Screen Rest إصدار 0.1.0';
 
   @override
   String get focusSession => 'جلسة التركيز';

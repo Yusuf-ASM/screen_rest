@@ -1,6 +1,7 @@
 {
   "appTitle": "Screen Rest",
   "settings": "設定",
+  "privacyPolicy": "プライバシーポリシー",
   "durations": "時間設定",
   "workDuration": "作業時間",
   "restDuration": "休憩時間",
@@ -11,7 +12,6 @@
   "materialYou": "Material You (ダイナミックカラー)",
   "materialYouSubtitle": "サポートされている場合にシステムカラーを使用",
   "colorPresets": "カラープリセット",
-  "version": "Screen Rest v0.1.0",
   "focusSession": "集中セッション",
   "eyeRestBreak": "目を休める休憩",
   "untilNextBreak": "次の休憩まで",

@@ -15,6 +15,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settings => 'Paramètres';
 
   @override
+  String get privacyPolicy => 'Politique de Confidentialité';
+
+  @override
   String get durations => 'Durées';
 
   @override
@@ -44,9 +47,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get colorPresets => 'Couleurs prédéfinies';
-
-  @override
-  String get version => 'Screen Rest v0.1.0';
 
   @override
   String get focusSession => 'Session de concentration';

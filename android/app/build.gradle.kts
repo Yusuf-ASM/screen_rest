@@ -48,11 +48,16 @@ android {
 
     buildTypes {
         release {
-            if (keystorePropertiesFile.exists()) {
-                signingConfig = signingConfigs.getByName("release")
-            } else {
-                signingConfig = signingConfigs.getByName("debug")
+            // Falling back to the debug keystore here would silently produce an
+            // unshippable "release" artifact, so refuse to build instead.
+            if (!keystorePropertiesFile.exists()) {
+                throw GradleException(
+                    "Cannot build release: android/key.properties is missing. " +
+                    "Create it with keyAlias, keyPassword, storeFile and storePassword, " +
+                    "or build a debug variant instead."
+                )
             }
+            signingConfig = signingConfigs.getByName("release")
             // Enable R8 so the keep rules in proguard-rules.pro and the
             // resource-keep rules in res/raw/keep.xml actually take effect.
             isMinifyEnabled = true

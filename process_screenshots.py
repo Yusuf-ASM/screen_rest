@@ -2,8 +2,9 @@ import os
 import glob
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-input_dir = 'e:/Codes/Hobby/screen_rest/screenshots'
-output_dir = 'e:/Codes/Hobby/screen_rest/screenshots/promo'
+repo_root = os.path.dirname(os.path.abspath(__file__))
+input_dir = os.path.join(repo_root, 'screenshots')
+output_dir = os.path.join(input_dir, 'promo')
 os.makedirs(output_dir, exist_ok=True)
 
 bg_color = (15, 23, 42) # Elegant slate-900
@@ -20,14 +21,28 @@ captions = {
     "6.png": "Protect Your Vision"
 }
 
-# Try to load Segoe UI Bold (default modern Windows font), fallback to Arial Bold
-try:
-    font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 90)
-except:
+font_size = 90
+candidate_fonts = (
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+)
+
+# The caption size is part of the layout, so a missing font is fatal rather than
+# a silent fall back to Pillow's bitmap default, which ignores font_size.
+font = None
+for font_path in candidate_fonts:
     try:
-        font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 90)
-    except:
-        font = ImageFont.load_default()
+        font = ImageFont.truetype(font_path, font_size)
+        break
+    except OSError:
+        continue
+
+if font is None:
+    raise SystemExit(
+        "No usable %dpx font found. Tried: %s" % (font_size, ", ".join(candidate_fonts))
+    )
 
 for img_path in glob.glob(os.path.join(input_dir, '*.png')):
     if 'promo' in img_path: continue
@@ -62,17 +77,13 @@ for img_path in glob.glob(os.path.join(input_dir, '*.png')):
     canvas_draw = ImageDraw.Draw(canvas)
     
     # Draw text centered at the top
-    try:
-        bbox = canvas_draw.textbbox((0,0), caption_text, font=font)
-        text_w = bbox[2] - bbox[0]
-        text_h = bbox[3] - bbox[1]
-        text_x = (canvas_w - text_w) / 2
-        # Position text halfway between the top of the canvas and the top of the phone
-        text_y = (top_padding / 2) - (text_h / 2)
-        canvas_draw.text((text_x, text_y), caption_text, fill=text_color, font=font)
-    except Exception as e:
-        # Fallback if textbbox is missing in older PIL
-        canvas_draw.text((padding_x, top_padding / 3), caption_text, fill=text_color, font=font)
+    bbox = canvas_draw.textbbox((0,0), caption_text, font=font)
+    text_w = bbox[2] - bbox[0]
+    text_h = bbox[3] - bbox[1]
+    text_x = (canvas_w - text_w) / 2
+    # Position text halfway between the top of the canvas and the top of the phone
+    text_y = (top_padding / 2) - (text_h / 2)
+    canvas_draw.text((text_x, text_y), caption_text, fill=text_color, font=font)
     
     # Create shadow
     shadow = Image.new('RGBA', (canvas_w, canvas_h), (0,0,0,0))

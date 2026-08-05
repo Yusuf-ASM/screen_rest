@@ -54,21 +54,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _updateWorkMinutes(double value) async {
-    final int newVal = value.round();
+  // While the thumb is moving we only touch local state. Persisting on every
+  // drag frame would push a duration change to the running service dozens of
+  // times per gesture, and each of those resizes the active phase.
+  void _previewWorkMinutes(double value) {
     setState(() {
-      _workMinutes = newVal;
+      _workMinutes = value.round();
     });
-    await widget.settingsService.setWorkDurationMinutes(newVal);
+  }
+
+  void _previewRestSeconds(double value) {
+    setState(() {
+      _restSeconds = value.round();
+    });
+  }
+
+  Future<void> _commitWorkMinutes(double value) async {
+    await widget.settingsService.setWorkDurationMinutes(value.round());
     widget.onDurationsChanged();
   }
 
-  Future<void> _updateRestSeconds(double value) async {
-    final int newVal = value.round();
-    setState(() {
-      _restSeconds = newVal;
-    });
-    await widget.settingsService.setRestDurationSeconds(newVal);
+  Future<void> _commitRestSeconds(double value) async {
+    await widget.settingsService.setRestDurationSeconds(value.round());
     widget.onDurationsChanged();
   }
 
@@ -223,7 +230,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       max: 60,
                       divisions: 59,
                       label: AppLocalizations.of(context)!.minutesCount(_workMinutes),
-                      onChanged: _updateWorkMinutes,
+                      onChanged: _previewWorkMinutes,
+                      onChangeEnd: _commitWorkMinutes,
                     ),
                     const Divider(height: 32, indent: 16, endIndent: 16),
                     ListTile(
@@ -242,7 +250,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       max: 120,
                       divisions: 23,
                       label: AppLocalizations.of(context)!.secondsCount(_restSeconds),
-                      onChanged: _updateRestSeconds,
+                      onChanged: _previewRestSeconds,
+                      onChangeEnd: _commitRestSeconds,
                     ),
                   ],
                 ),
@@ -419,7 +428,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       }
                     },
                     child: Text(
-                      'Privacy Policy',
+                      AppLocalizations.of(context)!.privacyPolicy,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.primary,
                         decoration: TextDecoration.underline,
